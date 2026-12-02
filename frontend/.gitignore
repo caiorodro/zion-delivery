@@ -1,0 +1,48 @@
+__pycache__/
+*.pyc
+*.pyo
+dist/
+build/
+tmp/
+saida/
+log/*.txt
+.pytest_cache/
+
+# Log em runtime do robô IFoodService (IFood/log/logger.py)
+IFoodService/IFood/log/*.log
+IFoodService/IFood/log/*.log.*
+IFoodService/IFood/log/*.txt
+
+# Mesmo padrão de log em runtime pros demais robôs (KeetaService,
+# GoomerService, botImpressao) -- ver <Pacote>/log/logger.py de cada um.
+KeetaService/Keeta/log/*.log
+KeetaService/Keeta/log/*.log.*
+GoomerService/Goomer/log/*.log
+GoomerService/Goomer/log/*.log.*
+botImpressao/Impressao/log/*.log
+botImpressao/Impressao/log/*.log.*
+AnotaAiService/AnotaAi/log/*.log
+AnotaAiService/AnotaAi/log/*.log.*
+CardapioWebService/CardapioWeb/log/*.log
+CardapioWebService/CardapioWeb/log/*.log.*
+
+# Fila durável de pedidos do robô IFoodService (IFood/outbox.py) -- estado
+# de runtime, não código-fonte.
+IFoodService/IFood/outbox/
+KeetaService/Keeta/outbox/
+GoomerService/Goomer/outbox/
+CardapioWebService/CardapioWeb/outbox/
+
+# Gerado em runtime pelo Zeus (XML de notas, fila de contingência, PDFs
+# de DANFE) -- não é código-fonte, não deve ir pro commit.
+Zeus/XMLs/*
+
+# Fila offline de gravações de pedido (fila/filaGravacoes.py) -- estado
+# de runtime, não código-fonte.
+fila/pendentes/
+
+# Cache local de arquivos de apoio (produtos, formas de pagamento) --
+# retrato do último resultado bem-sucedido, usado só quando a chamada ao
+# vivo falha por conexão (api/caixa.py). Estado de runtime, não
+# código-fonte.
+json_temp/

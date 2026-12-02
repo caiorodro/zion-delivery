@@ -1,0 +1,11 @@
+flet==0.26.0
+psutil==7.0.0
+pydantic==2.10.5
+pyperclip==1.9.0
+Requests==2.32.3
+setuptools==65.5.0
+pythonnet==3.1.0
+pywin32==308
+qrcode==7.4.2
+Pillow
+BrazilFiscalReport==1.0.2

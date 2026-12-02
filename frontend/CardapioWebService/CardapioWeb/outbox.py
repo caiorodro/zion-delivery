@@ -1,0 +1,79 @@
+import json
+import os
+from typing import List
+
+from CardapioWeb.log.logger import getLogger
+
+log = getLogger('outbox')
+
+# Fila durável em disco dos pedidos já recebidos do Cardápio Web mas ainda
+# não gravados no banco (backend/DB podem estar fora do ar). O aceite já
+# disse "recebi" ao Cardápio Web, então isto NÃO pode viver só em memória.
+# Também é o dedup do polling: GET /orders devolve o mesmo pedido em vários
+# ciclos (tudo que mudou desde updated_since). Mesmo desenho do GoomerService.
+_DIR = os.path.join('CardapioWeb', 'outbox')
+_DONE = os.path.join(_DIR, 'done')
+
+
+class outbox:
+
+    def __init__(self):
+        self._ensure()
+
+    def _ensure(self):
+        os.makedirs(_DONE, exist_ok=True)
+
+    def _path(self, order_id, done: bool = False) -> str:
+        return os.path.join(_DONE if done else _DIR, f'{order_id}.json')
+
+    def is_known(self, order_id) -> bool:
+        return os.path.exists(self._path(order_id)) or \
+            os.path.exists(self._path(order_id, done=True))
+
+    def enqueue(self, order: dict) -> bool:
+        order_id = order.get('id')
+
+        if order_id is None:
+            log.error('enqueue: pedido sem "id", ignorado')
+            return False
+
+        if self.is_known(order_id):
+            return False
+
+        self._ensure()
+
+        destino = self._path(order_id)
+        tmp = f'{destino}.tmp'
+
+        with open(tmp, 'w', encoding='utf-8') as fi:
+            json.dump(order, fi, ensure_ascii=False)
+
+        os.replace(tmp, destino)  # atômico
+        log.info(f'pedido {order_id} enfileirado no outbox')
+        return True
+
+    def pending(self) -> List[dict]:
+        self._ensure()
+
+        itens = []
+
+        for nome in sorted(os.listdir(_DIR)):
+            if not nome.endswith('.json'):
+                continue
+
+            try:
+                with open(os.path.join(_DIR, nome), 'r', encoding='utf-8') as fi:
+                    itens.append(json.load(fi))
+            except Exception as ex:
+                log.error(f'outbox: falha lendo {nome} ({ex})')
+
+        return itens
+
+    def mark_done(self, order_id):
+        self._ensure()
+
+        origem = self._path(order_id)
+
+        if os.path.exists(origem):
+            os.replace(origem, self._path(order_id, done=True))
+            log.info(f'pedido {order_id} gravado; movido para outbox/done')

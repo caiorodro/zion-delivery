@@ -1,0 +1,11 @@
+services:
+  waha:
+    image: devlikeapro/waha
+    restart: always
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./waha_sessions:/app/.sessions
+    environment:
+      - WAHA_SESSIONS_PATH=/app/.sessions
+      - WAHA_AUTO_START=true

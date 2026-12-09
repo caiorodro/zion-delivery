@@ -33,7 +33,7 @@ Mais detalhes em [`docs/TECNICO.md`](docs/TECNICO.md).
 
 ## Como rodar (desenvolvimento)
 
-Requer Python 3.10+ e um MySQL. A estrutura do banco está em [`backend/sql/schema.sql`](backend/sql/schema.sql), e as migrações das integrações mais novas em `backend/sql/add_*.sql`.
+Requer Python 3.14 e um MySQL. A estrutura do banco está em [`backend/sql/schema.sql`](backend/sql/schema.sql), e as migrações das integrações mais novas em `backend/sql/add_*.sql`.
 
 ```bash
 # backend

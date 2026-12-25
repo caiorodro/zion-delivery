@@ -428,7 +428,7 @@ class mapTributo:
     
     def __init__(self, ID_TRIBUTO, NCM, UF_DESTINO, CFOP, CST, ALIQ_ICMS, ALIQ_INTERNA_ICMS, MODO_BASE_CALCULO_ICMS_ST, IVA,
         CST_IPI, ALIQ_IPI, CST_PIS, ALIQ_PIS, CST_COFINS, ALIQ_COFINS, NOME_OPERACAO, CEST, PERCENTUAL_RED_BASE_ICMS,
-        CODIGO_GENERO, ID_EMPRESA, PERCENTUAL_FCP):
+        CODIGO_GENERO, ID_EMPRESA, PERCENTUAL_FCP, IBS=0.0, CBS=0.0, ISERV=0.0):
         
         self.ID_TRIBUTO = ID_TRIBUTO 
         self.NCM = NCM
@@ -451,6 +451,13 @@ class mapTributo:
         self.CODIGO_GENERO = CODIGO_GENERO
         self.ID_EMPRESA = ID_EMPRESA
         self.PERCENTUAL_FCP = PERCENTUAL_FCP
+        # Reforma tributária (LC 214/2025) -- colunas ainda não existem em
+        # tb_tributo nesse banco (ao contrário do Zion_PDV_Nativo); default
+        # 0.0 até a migração ser aplicada. Ver mesmo comentário em
+        # TributoRepository/views/pedido.py.
+        self.IBS = IBS
+        self.CBS = CBS
+        self.ISERV = ISERV
 
 class mapFamiliaProduto:
     def __init__(self, ID_FAMILIA, DESCRICAO_FAMILIA, ID_EMPRESA, ICONE, TAMANHO_PIZZA, PREPARO_COZINHA):
@@ -462,10 +469,10 @@ class mapFamiliaProduto:
         self.PREPARO_COZINHA = PREPARO_COZINHA
 
 class mapFila99:
-    def __init__(self, ID_FILA, DATEO_RDER, ORDER_CONTENT, ORDER_ID, STATUS):
+    def __init__(self, ID_FILA, DATE_ORDER, ORDER_CONTENT, ORDER_ID, STATUS):
 
         self.ID_FILA = ID_FILA
-        self.DATE_ORDER = DATEO_RDER
+        self.DATE_ORDER = DATE_ORDER
         self.ORDER_CONTENT= ORDER_CONTENT
         self.ORDER_ID = ORDER_ID
         self.STATUS = STATUS

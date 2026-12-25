@@ -95,40 +95,45 @@ class filaContingenciaNFCe:
 
             registro['numeroPedido'] = numeroPedido
 
+            # Grava o vínculo antes de finalizar: se _finaliza falhar ou o
+            # processo cair, processar() termina o serviço no próximo ciclo.
+            with open(caminho, 'w', encoding='utf-8') as fi:
+                json.dump(registro, fi, ensure_ascii=False)
+
             if registro.get('protocolo'):
                 # A retransmissão já tinha autorizado antes do pedido ser
                 # gravado — não precisa mais esperar, finaliza agora.
                 filaContingenciaNFCe._finaliza(registro)
                 os.remove(caminho)
-                return
-
-            with open(caminho, 'w', encoding='utf-8') as fi:
-                json.dump(registro, fi, ensure_ascii=False)
 
     @staticmethod
     def _finaliza(registro: dict) -> None:
-        # Mesmo POST que o caminho normal (não-contingência) já usa —
-        # PROCESSADO=10, só chamado agora que existe protocolo de verdade.
-        try:
-            from Zeus.models.notaAutorizada import notaAutorizada
-            from api.server import zionAPI
+        """Entrega ao backend a nota já autorizada. Grava primeiro na
+        filaAtualizacaoNFCe: quem chama apaga o registro de contingência logo
+        depois, então sem isso um backend fora do ar perdia a nota. Se nem
+        gravar em disco der certo, levanta -- e o registro não é apagado."""
+        from Zeus.filaAtualizacaoNFCe import filaAtualizacaoNFCe
+        from Zeus.models.notaAutorizada import notaAutorizada
 
-            nota = notaAutorizada(
-                NUMERO_NF=registro['numeroNF'],
-                SERIE_NF=int(registro['serieNF']) if str(registro['serieNF']).isdigit() else 0,
-                NUMERO_PEDIDO=registro['numeroPedido'],
-                CHAVE_ACESSO=registro['chave'],
-                PROTOCOLO_AUTORIZACAO=registro['protocolo'],
-                XML_AUTORIZADO=registro['xmlAutorizado'],
-            )
+        nota = notaAutorizada(
+            NUMERO_NF=registro['numeroNF'],
+            SERIE_NF=int(registro['serieNF']) if str(registro['serieNF']).isdigit() else 0,
+            NUMERO_PEDIDO=registro['numeroPedido'],
+            CHAVE_ACESSO=registro['chave'],
+            PROTOCOLO_AUTORIZACAO=registro['protocolo'],
+            XML_AUTORIZADO=registro['xmlAutorizado'],
+        ).__dict__
 
-            api = zionAPI()
-            api.makeRequest('post', f'{api.url}finalizaNFCe_V2', nota.__dict__)
-        except Exception as ex:
-            print(
-                f'[filaContingenciaNFCe] Falha ao gravar NFC-e '
-                f'{registro.get("numeroNF")} autorizada no backend: {ex}'
-            )
+        filaAtualizacaoNFCe.enviarAgora(nota, filaAtualizacaoNFCe.salvar(nota))
+
+    @staticmethod
+    def _atualizaNumeroPedido(caminho: str, registro: dict) -> None:
+        """Chamar com a trava na mão, antes de regravar. vinculaPedido pode ter
+        preenchido numeroPedido no disco enquanto a SEFAZ respondia; regravar
+        a cópia antiga da memória apagaria o vínculo e a nota nunca sairia
+        da fila."""
+        with open(caminho, 'r', encoding='utf-8') as fi:
+            registro['numeroPedido'] = json.load(fi).get('numeroPedido') or registro.get('numeroPedido')
 
     @staticmethod
     def _calculaBackoff(tentativas: int) -> int:
@@ -154,6 +159,8 @@ class filaContingenciaNFCe:
             )
 
         with TravaArquivo(_CAMINHO_LOCK):
+            filaContingenciaNFCe._atualizaNumeroPedido(caminho, registro)
+
             with open(caminho, 'w', encoding='utf-8') as fi:
                 json.dump(registro, fi, ensure_ascii=False)
 
@@ -169,10 +176,18 @@ class filaContingenciaNFCe:
                 except Exception:
                     continue
 
-            if registro.get('protocolo'):
-                # Já autorizada, só falta o pedido ser salvo e chamar
-                # vinculaPedido — nada a fazer aqui.
-                continue
+                if registro.get('protocolo'):
+                    # Já autorizada. Sem pedido, só falta ele ser salvo e
+                    # chamar vinculaPedido. Com pedido, é sobra de uma
+                    # finalização interrompida: termina agora.
+                    if registro.get('numeroPedido'):
+                        try:
+                            filaContingenciaNFCe._finaliza(registro)
+                            os.remove(caminho)
+                        except Exception as ex:
+                            print(f'[filaContingenciaNFCe] Falha ao finalizar {caminho}: {ex}')
+
+                    continue
 
             proximaTentativa = registro.get('proximaTentativa')
 
@@ -214,15 +229,17 @@ class filaContingenciaNFCe:
                 registro['dataAutorizacao'] = resultado['dataAutorizacao']
                 registro['xmlAutorizado'] = resultado['xmlAutorizado']
 
+                filaContingenciaNFCe._atualizaNumeroPedido(caminho, registro)
+
+                # Guarda o protocolo em disco antes de qualquer outra coisa.
+                # Sem pedido ainda (a fila de pedidos roda à parte), fica
+                # aguardando vinculaPedido, que finaliza quando ele existir.
+                with open(caminho, 'w', encoding='utf-8') as fi:
+                    json.dump(registro, fi, ensure_ascii=False)
+
                 if registro.get('numeroPedido'):
                     filaContingenciaNFCe._finaliza(registro)
                     os.remove(caminho)
-                else:
-                    # Pedido ainda não foi salvo no backend (fila de
-                    # pedidos roda à parte) — fica pendente só aguardando
-                    # vinculaPedido, que finaliza quando isso acontecer.
-                    with open(caminho, 'w', encoding='utf-8') as fi:
-                        json.dump(registro, fi, ensure_ascii=False)
 
     @staticmethod
     def iniciarThreadDeEnvio(intervalo: int = 60) -> None:

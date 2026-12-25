@@ -1,5 +1,6 @@
 import json
 import os
+import time
 from typing import List
 
 from CardapioWeb.log.logger import getLogger
@@ -68,6 +69,70 @@ class outbox:
                 log.error(f'outbox: falha lendo {nome} ({ex})')
 
         return itens
+
+    # -- cancelamentos ----------------------------------------------------
+    # Pedido já integrado que o Cardápio Web cancelou: fica em a_cancelar/
+    # até o backend confirmar (backend fora do ar não perde o cancelamento),
+    # depois vai para cancelados/ (não reenvia nos ciclos seguintes).
+
+    _A_CANCELAR = os.path.join(_DIR, 'a_cancelar')
+    _CANCELADOS = os.path.join(_DIR, 'cancelados')
+
+    def _ensure_cancel(self):
+        os.makedirs(self._A_CANCELAR, exist_ok=True)
+        os.makedirs(self._CANCELADOS, exist_ok=True)
+
+    def cancel_known(self, order_id) -> bool:
+        self._ensure_cancel()
+        nome = f'{order_id}.json'
+        return os.path.exists(os.path.join(self._A_CANCELAR, nome)) or \
+            os.path.exists(os.path.join(self._CANCELADOS, nome))
+
+    def enqueue_cancel(self, order_id, motivo: str = '') -> bool:
+        if self.cancel_known(order_id):
+            return False
+
+        destino = os.path.join(self._A_CANCELAR, f'{order_id}.json')
+        tmp = f'{destino}.tmp'
+
+        with open(tmp, 'w', encoding='utf-8') as fi:
+            json.dump({'id': order_id, 'motivo': motivo or '', 'criado_em': time.time()}, fi, ensure_ascii=False)
+
+        os.replace(tmp, destino)
+        log.info(f'cancelamento do pedido {order_id} enfileirado')
+        return True
+
+    def pending_cancels(self) -> List[dict]:
+        self._ensure_cancel()
+        itens = []
+
+        for nome in sorted(os.listdir(self._A_CANCELAR)):
+            if not nome.endswith('.json'):
+                continue
+
+            try:
+                with open(os.path.join(self._A_CANCELAR, nome), 'r', encoding='utf-8') as fi:
+                    itens.append(json.load(fi))
+            except Exception as ex:
+                log.error(f'outbox: falha lendo cancelamento {nome} ({ex})')
+
+        return itens
+
+    def discard_cancel(self, order_id):
+        # Desistiu (pedido nunca chegou ao Zion): tira da fila sem marcar
+        # como cancelado no Zion.
+        destino = os.path.join(self._A_CANCELAR, f'{order_id}.json')
+
+        if os.path.exists(destino):
+            os.remove(destino)
+
+    def mark_cancel_done(self, order_id):
+        self._ensure_cancel()
+        nome = f'{order_id}.json'
+        origem = os.path.join(self._A_CANCELAR, nome)
+
+        if os.path.exists(origem):
+            os.replace(origem, os.path.join(self._CANCELADOS, nome))
 
     def mark_done(self, order_id):
         self._ensure()

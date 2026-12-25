@@ -22,6 +22,7 @@ from IFood.models.produtoQtde import produtoQtde
 
 from NNFoods.models.refreshToken import genericResponse
 from NNFoods.views.integracao import integracao as integracao99Food
+from NNFoods.views import status99Food
 
 from models.clienteEndereco import clienteEndereco
 from models.clientePedido import clientePedido
@@ -169,7 +170,9 @@ class pedidoDelivery:
 
         return True
 
-    async def cancelaPedido(self, filtro: filtroPedido):
+    async def cancelaPedido(self, filtro: filtroPedido, avisaPlataformas: bool = True):
+        # avisaPlataformas=False: o cancelamento VEIO da plataforma (ex.:
+        # Cardápio Web cancelou e o robô replicou) -- não devolve o aviso.
         numeroPedido = int(filtro.FILTRO)
 
         pedido = db.query_one(
@@ -227,7 +230,8 @@ class pedidoDelivery:
             for item in pagamentos:
                 await self.deletaPagamento(item.ID_PAGAMENTO, conn=conn)
 
-        self.cancelaPedidoEmPlataformas(pedido, filtro)
+        if avisaPlataformas:
+            self.cancelaPedidoEmPlataformas(pedido, filtro)
 
     def cancelaPedidoEmPlataformas(self, pedido: mapPedido, filtro: filtroPedido) -> bool | genericResponse:
         if pedido.ORIGEM == 'IFood':
@@ -242,6 +246,12 @@ class pedidoDelivery:
 
             # filtroPedido não traz motivo -- vai um texto fixo.
             statusCardapioWeb.cancelaPedido(pedido.NUMERO_PEDIDO, 'Cancelado pelo estabelecimento')
+            return True
+
+        elif pedido.ORIGEM == '99Food' and status99Food.ativo():
+            # Modalidade Food (credenciais FOOD99_* no .env): assíncrono e à
+            # prova de falha (NNFoods/views/status99Food.py).
+            status99Food.cancelaPedido(pedido.NUMERO_PEDIDO, filtro.REASON_ID_99)
             return True
 
         elif pedido.ORIGEM == '99Food':
@@ -392,6 +402,11 @@ class pedidoDelivery:
 
             statusCardapioWeb.despachaPedido(pedido.NUMERO_PEDIDO)
 
+        elif pedido.ORIGEM == '99Food' and status99Food.ativo():
+            # Despachar = "pedido pronto" na 99 (na entrega pela 99 é o que
+            # chama o motoboy).
+            status99Food.despachaPedido(pedido.NUMERO_PEDIDO)
+
     async def finalizaPedido(self, record: pedidoCliente):
         recPedido = db.query_one(
             'SELECT * FROM tb_pedido WHERE NUMERO_PEDIDO = %s',
@@ -477,6 +492,9 @@ class pedidoDelivery:
             from CardapioWeb.views import statusCardapioWeb
 
             statusCardapioWeb.finalizaPedido(record.NUMERO_PEDIDO)
+
+        elif recPedido.ORIGEM == '99Food' and status99Food.ativo():
+            status99Food.finalizaPedido(record.NUMERO_PEDIDO)
 
     async def gravaFinanceiro(
         self, pedido: pedido, itemsPedido: List[itemPedido], pagamento: pedidoPagamento, conn=None
@@ -1100,15 +1118,17 @@ class pedidoDelivery:
             pass
 
         totalPedido = round(
-            (somaProdutos + float(record.TAXA_ENTREGA) + float(record.ADICIONAL)) - float(record.DESCONTO),
+            (somaProdutos + float(record.TAXA_ENTREGA or 0) + float(record.ADICIONAL or 0)) - float(record.DESCONTO or 0),
             2
         )
 
         retorno = TOTAL_PEDIDO(
             TOTAL_PRODUTOS=somaProdutos,
-            VALOR_ADICIONAL=float(record.ADICIONAL),
-            VALOR_DESCONTO=float(record.DESCONTO),
-            TAXA_ENTREGA=float(record.TAXA_ENTREGA),
+            # Pedido gravado por fora (ex.: Zion_Delivery_Cliente) pode vir com
+            # ADICIONAL/DESCONTO NULL -- float(None) derrubava a rota com 500.
+            VALOR_ADICIONAL=float(record.ADICIONAL or 0),
+            VALOR_DESCONTO=float(record.DESCONTO or 0),
+            TAXA_ENTREGA=float(record.TAXA_ENTREGA or 0),
             TOTAL_PEDIDO=totalPedido
         )
 
@@ -1218,7 +1238,7 @@ class pedidoDelivery:
             pass
 
         totalPedido = round(
-            (somaProdutos + float(record.TAXA_ENTREGA) + float(record.ADICIONAL)) - float(record.DESCONTO),
+            (somaProdutos + float(record.TAXA_ENTREGA or 0) + float(record.ADICIONAL or 0)) - float(record.DESCONTO or 0),
             2
         )
 
@@ -1348,16 +1368,21 @@ class pedidoDelivery:
         # Zion_PDV_Nativo. getStatusNFe (IFood/views/integracao.py:3037)
         # já deriva STATUS_NFE checando PROCESSADO=10 aqui, então não
         # precisa atualizar mais nada em tb_pedido.
-        existingAutorizada = db.query_all(
-            'SELECT * FROM tb_pedido_nfe WHERE NUMERO_PEDIDO = %s AND PROCESSADO = %s',
-            (nota.NUMERO_PEDIDO, 10),
-            map_cls=mapPedidoNFe
-        )
+        #
+        # A checagem de duplicidade fica dentro da trava: fora dela, dois
+        # envios simultâneos da mesma nota (a fila do frontend reenvia)
+        # passavam juntos e gravavam em dobro.
+        with db.transaction(lock_name=f"nfce:pedido:{nota.NUMERO_PEDIDO}") as conn:
+            existente = db.query_one_in(
+                conn,
+                'SELECT ID_PEDIDO_NFE FROM tb_pedido_nfe '
+                'WHERE NUMERO_PEDIDO = %s AND PROCESSADO = %s LIMIT 1',
+                (nota.NUMERO_PEDIDO, 10)
+            )
 
-        if len(existingAutorizada) > 0:
-            return
+            if existente is not None:
+                return
 
-        with db.transaction() as conn:
             empresa = db.query_all_in(conn, 'SELECT * FROM tb_empresa', map_cls=mapEmpresa)
 
             sql = '''
@@ -1555,7 +1580,9 @@ class pedidoDelivery:
                 CST_COFINS=item.CST_COFINS or '',
                 ALIQ_COFINS=float(item.ALIQ_COFINS) if item.ALIQ_COFINS is not None else 0.0,
                 CEST=item.CEST or '',
-                NOME_OPERACAO=item.NOME_OPERACAO or ''
+                NOME_OPERACAO=item.NOME_OPERACAO or '',
+                IBS=float(item.IBS) if item.IBS is not None else 0.0,
+                CBS=float(item.CBS) if item.CBS is not None else 0.0
             )
             for item in rows
         ]

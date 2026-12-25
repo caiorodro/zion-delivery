@@ -749,6 +749,16 @@ class NFCeZeus:
 
         return obj, vCOFINS
 
+    def _aproximaIbsCbs(self, item: dadosNFCe, totalItem: float) -> float:
+        """Valor aproximado de IBS+CBS deste item, pela alíquota configurada
+        em tb_tributo (Reforma Tributária, LC 214/2025) -- mesmo padrão de
+        _informarPIS/_informarCOFINS. Em 2026/2027 só as alíquotas-teste
+        (bem menores que as definitivas de 2033) chegam aqui; enquanto
+        tb_tributo.IBS/CBS não for preenchido (0 por padrão hoje), não muda
+        nada. Vira vTotTrib da NF-e/NFC-e (Lei 12.741) em _getTotal."""
+        percentual = (item.IBS or 0.0) + (item.CBS or 0.0)
+        return round(totalItem * (percentual / 100), 2) if percentual > 0 else 0.0
+
     def _getProduto(self, i: int, item: dadosNFCe, desconto: float, frete: float):
         from NFe.Classes.Informacoes.Detalhe import prod, IndicadorTotal
         from DFe.Classes.Flags import TipoAmbiente
@@ -794,6 +804,7 @@ class NFCeZeus:
         icms, vBC, vICMS = self._informarICMS(crt, item, totalItem)
         pis, vPIS = self._informarPIS(item, totalItem)
         cofins, vCOFINS = self._informarCOFINS(item, totalItem)
+        vTotTrib = self._aproximaIbsCbs(item, totalItem)
 
         obj = det()
         obj.nItem = i + 1
@@ -804,10 +815,11 @@ class NFCeZeus:
         obj.imposto.PIS = pis
         obj.imposto.COFINS = cofins
 
-        return obj, vBC, vICMS, vPIS, vCOFINS
+        return obj, vBC, vICMS, vPIS, vCOFINS, vTotTrib
 
     def _getTotal(self, dados: List[dadosNFCe], somaVBC: float, somaVICMS: float,
-                  somaVPIS: float, somaVCOFINS: float, taxaEntrega: float):
+                  somaVPIS: float, somaVCOFINS: float, taxaEntrega: float,
+                  somaVTotTrib: float = 0.0):
         from NFe.Classes.Informacoes.Total import total, ICMSTot
 
         rec = dados[0]
@@ -839,6 +851,7 @@ class NFCeZeus:
         icmsTot.vOutro = _dec(0)
         icmsTot.vNF = _dec(vNF)
         icmsTot.vFCP = _dec(0)
+        icmsTot.vTotTrib = _dec(somaVTotTrib)
 
         obj = total()
         obj.ICMSTot = icmsTot
@@ -944,11 +957,12 @@ class NFCeZeus:
         somaVICMS = 0.0
         somaVPIS = 0.0
         somaVCOFINS = 0.0
+        somaVTotTrib = 0.0
 
         for i, item in enumerate(dados):
             frete = taxaEntrega if i == 0 else 0.0
 
-            detalhe, vBC, vICMS, vPIS, vCOFINS = self._getDetalhe(
+            detalhe, vBC, vICMS, vPIS, vCOFINS, vTotTrib = self._getDetalhe(
                 i, crt, item, descontos[i].VALOR_DESCONTO, frete
             )
 
@@ -958,10 +972,11 @@ class NFCeZeus:
             somaVICMS += vICMS
             somaVPIS += vPIS
             somaVCOFINS += vCOFINS
+            somaVTotTrib += vTotTrib
 
         totalObj, vNF = self._getTotal(
             dados, round(somaVBC, 2), round(somaVICMS, 2),
-            round(somaVPIS, 2), round(somaVCOFINS, 2), taxaEntrega
+            round(somaVPIS, 2), round(somaVCOFINS, 2), taxaEntrega, round(somaVTotTrib, 2)
         )
 
         obj = infNFe()
@@ -1262,8 +1277,8 @@ class NFCeZeus:
                 CST_COFINS=tributo['CST_COFINS'],
                 ALIQ_COFINS=tributo['ALIQ_COFINS'],
                 CEST=tributo['CEST'],
-                CBS=0.0,
-                IBS=0.0,
+                CBS=float(tributo.get('CBS') or 0),
+                IBS=float(tributo.get('IBS') or 0),
                 ISERV=0.0,
                 PROTOCOLO='',
                 FATURAR_TAXA_ENTREGA=1 if taxaEntrega > 0 else 0,
@@ -1460,8 +1475,8 @@ class NFCeZeus:
                 CST_COFINS=tributo['CST_COFINS'],
                 ALIQ_COFINS=tributo['ALIQ_COFINS'],
                 CEST=tributo['CEST'],
-                CBS=0.0,
-                IBS=0.0,
+                CBS=float(tributo.get('CBS') or 0),
+                IBS=float(tributo.get('IBS') or 0),
                 ISERV=0.0,
                 PROTOCOLO='',
                 FATURAR_TAXA_ENTREGA=1 if taxaEntrega > 0 else 0,
@@ -1604,8 +1619,8 @@ class NFCeZeus:
                 CST_COFINS=tributo['CST_COFINS'],
                 ALIQ_COFINS=tributo['ALIQ_COFINS'],
                 CEST=tributo['CEST'],
-                CBS=0.0,
-                IBS=0.0,
+                CBS=float(tributo.get('CBS') or 0),
+                IBS=float(tributo.get('IBS') or 0),
                 ISERV=0.0,
                 PROTOCOLO='',
                 FATURAR_TAXA_ENTREGA=1 if taxaEntrega > 0 else 0,

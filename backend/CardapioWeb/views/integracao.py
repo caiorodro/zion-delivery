@@ -92,6 +92,46 @@ class integracao:
 
         return await self.parseCardapioWeb(order)
 
+    async def cancelaPedido(self, idPedidoCardapioWeb: str, motivo: str = '') -> dict:
+        """Replica no Zion um cancelamento feito no Cardápio Web. Usa a mesma
+        rotina do cancelamento manual (status 5, estorno de estoque e
+        pagamentos -- views/pedido.py::cancelaPedido), SEM avisar o Cardápio
+        Web de volta (o pedido já está cancelado lá).
+
+        Devolve ENCONTRADO=False quando o pedido ainda não foi gravado (o
+        robô mantém o cancelamento pendente e tenta de novo)."""
+        from views.pedido import pedidoDelivery
+        from models.filtroPedido import filtroPedido
+
+        pedido = db.query_one(
+            'SELECT NUMERO_PEDIDO, STATUS_PEDIDO FROM tb_pedido WHERE ID_PEDIDO_CARDAPIOWEB = %s',
+            (str(idPedidoCardapioWeb),)
+        )
+
+        if pedido is None:
+            return {'ENCONTRADO': False, 'NUMERO_PEDIDO': None, 'JA_CANCELADO': False}
+
+        numeroPedido = pedido['NUMERO_PEDIDO']
+
+        if pedido['STATUS_PEDIDO'] == 5:
+            return {'ENCONTRADO': True, 'NUMERO_PEDIDO': numeroPedido, 'JA_CANCELADO': True}
+
+        await pedidoDelivery().cancelaPedido(
+            filtroPedido(FILTRO=str(numeroPedido), ORIGEM=ORIGEM_CARDAPIOWEB, STATUS=[]),
+            avisaPlataformas=False
+        )
+
+        texto = self.gravador.stringMax(
+            f'Cancelado no Cardápio Web: {motivo}' if motivo else 'Cancelado no Cardápio Web', 200
+        )
+
+        db.execute(
+            'UPDATE tb_pedido SET MOTIVO_CANCELAMENTO = %s WHERE NUMERO_PEDIDO = %s',
+            (texto, numeroPedido)
+        )
+
+        return {'ENCONTRADO': True, 'NUMERO_PEDIDO': numeroPedido, 'JA_CANCELADO': False}
+
     # -- produto / cliente ---------------------------------------------
 
     async def getProduto(self, codigo: str, nome: str, preco: float, idEmpresa: int):
@@ -352,7 +392,7 @@ class integracao:
             LONGITUDE=self._money((endereco or {}).get('longitude')) if ehEntrega else 0.0,
             ORIGEM=ORIGEM_CARDAPIOWEB,
             ID_CAIXA=idCaixa,
-            STATUS_PEDIDO=8,
+            STATUS_PEDIDO=3,
             NUMERO_PESSOAS=1,
             NUMERO_VENDA=1,
             TIPO_ADICIONAL='% geral',

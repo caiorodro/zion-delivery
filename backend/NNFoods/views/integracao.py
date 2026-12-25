@@ -319,7 +319,7 @@ class integracao:
             NUMERO_PESSOAS=1,
             NUMERO_VENDA=1,
             TIPO_ADICIONAL=f'% geral',
-            TOTAL_PRODUTOS=PRODUTOS,
+            TOTAL_PRODUTOS=PRODUTOS / 100,  # 99Food manda em centavos (igual ao TOTAL_PEDIDO acima)
             TROCO=TROCO,
             DESCONTO=DESCONTO,
             ADICIONAL=CAIXINHA,

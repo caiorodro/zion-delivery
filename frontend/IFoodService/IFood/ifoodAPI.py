@@ -29,13 +29,13 @@ class ifoodAPI:
     TIMEOUT_SEG = 30
 
     def _request(self, method: str, url: str, headers: dict = None,
-                 json_body=None) -> Optional[requests.Response]:
+                 json_body=None, data=None) -> Optional[requests.Response]:
         ultimoErro = None
 
         for tentativa in range(1, self.MAX_TENTATIVAS + 1):
             try:
                 return requests.request(
-                    method, url, headers=headers, json=json_body,
+                    method, url, headers=headers, json=json_body, data=data,
                     timeout=self.TIMEOUT_SEG,
                 )
             except Exception as ex:
@@ -64,29 +64,28 @@ class ifoodAPI:
     def oauth_token(self, cred: credenciaisIFood) -> Optional[OauthTokenResponse]:
         url = f'{BASE}/authentication/v1.0/oauth/token'
 
+        # O iFood passou a recusar parâmetros na query string (HTTP 400 "Query
+        # string parameters are not allowed; send every parameter in the
+        # request body", 12/2026): vão no corpo form-urlencoded (requests
+        # codifica). Credencial não vai mais em header.
         headers = {
             'Accept': 'application/json',
-            'grantType': cred.GRANT_TYPE_IFOOD,
-            'clientId': cred.CLIENT_ID_IFOOD,
-            'clientSecret': cred.CLIENT_SECRET_IFOOD,
-            'authorizationCode': '',
-            'authorizationCodeVerifier': '',
-            'refreshToken': _REFRESH_TOKEN_HEADER,
             'Content-Type': 'application/x-www-form-urlencoded',
         }
 
-        qs = ''.join((
-            f'grantType={cred.GRANT_TYPE_IFOOD}',
-            f'&clientId={cred.CLIENT_ID_IFOOD}',
-            f'&clientSecret={cred.CLIENT_SECRET_IFOOD}',
-            '&authorizationCode=&authorizationCodeVerifier=&refreshToken=',
-            _REFRESH_TOKEN_BODY,
-        ))
+        corpo = {
+            'grantType': (cred.GRANT_TYPE_IFOOD or '').strip(),
+            'clientId': (cred.CLIENT_ID_IFOOD or '').strip(),
+            'clientSecret': (cred.CLIENT_SECRET_IFOOD or '').strip(),
+        }
 
-        resp = self._request('POST', f'{url}?{qs}', headers=headers)
+        resp = self._request('POST', url, headers=headers, data=corpo)
 
         if resp is None or resp.status_code not in (200, 202):
-            log.error(f'oauth_token: HTTP {self._status(resp)}')
+            # Corpo da resposta do iFood (não tem credencial) -- só o código
+            # não dizia o motivo do 400.
+            detalhe = resp.text[:300] if resp is not None else ''
+            log.error(f'oauth_token: HTTP {self._status(resp)} {detalhe}')
             return None
 
         return from_dict(OauthTokenResponse, resp.json())

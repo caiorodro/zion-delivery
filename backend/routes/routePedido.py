@@ -1,6 +1,6 @@
 import traceback
 from typing import List
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi.security import HTTPBearer
 from fastapi import Security
 
@@ -29,6 +29,7 @@ from Goomer.models.registroPedidoGoomer import registroPedidoGoomer
 from Goomer.views.integracao import integracao as integracaoGoomer
 from CardapioWeb.models.registroPedidoCardapioWeb import registroPedidoCardapioWeb
 from CardapioWeb.views.integracao import integracao as integracaoCardapioWeb
+from CardapioWeb.models.cancelamentoCardapioWeb import cancelamentoCardapioWeb
 from Keeta.models.endPoint import EndPoint
 
 from log.logger import Logger
@@ -77,6 +78,11 @@ from models.viasImpressao import viasImpressao
 from models.nsu import nsu
 
 from NNFoods.views.integracao import integracao as integracao99Foods
+from NNFoods.views.integracaoFood import integracaoFood as integracaoFood99
+from NNFoods.views import api99Food
+from NNFoods.models.registroPedido99Food import registroPedido99Food
+from NNFoods.models.cancelamento99Food import cancelamento99Food
+from NNFoods.models.eventos99Food import eventos99Food, pedidoId99Food
 
 from views.agrupamentoFormaPagto import agrupamentoFormaPagto
 from models.dadosAgrupamentoFormaPagto import dadosAgrupamentoFormaPagto
@@ -1561,6 +1567,104 @@ async def integrarPedidoCardapioWeb(dados: registroPedidoCardapioWeb):
         del _status
 
     return result
+
+@router.post('/cancelaPedidoCardapioWeb')
+async def cancelaPedidoCardapioWeb(dados: cancelamentoCardapioWeb):
+    # Pedido cancelado no Cardápio Web depois de integrado (o robô detecta
+    # status `canceled` no polling). Cancela no Zion sem avisar o Cardápio
+    # Web de volta. Devolve {ENCONTRADO, NUMERO_PEDIDO, JA_CANCELADO}.
+    _status = integracaoCardapioWeb()
+
+    try:
+        return await _status.cancelaPedido(dados.ID_PEDIDO_CARDAPIOWEB, dados.MOTIVO)
+    except Exception as ex:
+        print(ex.args, traceback.format_exc())
+        raise ex
+    finally:
+        del _status
+
+# -- 99Food modalidade Food (robô NNFoodService) -------------------------
+
+@router.get('/eventos99Food')
+async def listaEventos99Food():
+    # Polling da 99 feito pelo backend em nome do robô NNFoodService: o
+    # app_secret e o auth_token nunca saem do servidor (as rotas daqui não
+    # têm JWT). Devolve [{event_id, event_type, order_id, ...}] cru; o robô
+    # grava no outbox e só depois chama /ackEventos99Food.
+    try:
+        return api99Food.listaEventos()
+    except api99Food.erro99Food as ex:
+        print(f'99Food: {ex}')
+        raise HTTPException(status_code=503, detail=str(ex))
+    except Exception as ex:
+        print(ex.args, traceback.format_exc())
+        raise HTTPException(status_code=503, detail=str(ex))
+
+@router.post('/ackEventos99Food')
+async def ackEventos99Food(dados: eventos99Food):
+    try:
+        api99Food.ackEventos(dados.EVENTOS)
+        return True
+    except api99Food.erro99Food as ex:
+        print(f'99Food: {ex}')
+        raise HTTPException(status_code=503, detail=str(ex))
+    except Exception as ex:
+        print(ex.args, traceback.format_exc())
+        raise HTTPException(status_code=503, detail=str(ex))
+
+@router.get('/pedido99Food')
+async def pedido99Food(ORDER_ID: str):
+    # order_info do pedido (detalhe na 99).
+    try:
+        return api99Food.detalhePedido(ORDER_ID)
+    except api99Food.erro99Food as ex:
+        print(f'99Food: {ex}')
+        raise HTTPException(status_code=503, detail=str(ex))
+    except Exception as ex:
+        print(ex.args, traceback.format_exc())
+        raise HTTPException(status_code=503, detail=str(ex))
+
+@router.post('/confirmaPedido99Food')
+async def confirmaPedido99Food(dados: pedidoId99Food):
+    try:
+        api99Food.confirmaPedido(dados.ORDER_ID)
+        return True
+    except api99Food.erro99Food as ex:
+        print(f'99Food: {ex}')
+        raise HTTPException(status_code=503, detail=str(ex))
+    except Exception as ex:
+        print(ex.args, traceback.format_exc())
+        raise HTTPException(status_code=503, detail=str(ex))
+
+@router.post('/integrarPedido99Food')
+async def integrarPedido99Food(dados: registroPedido99Food):
+    # order_info cru da 99 (o robô já buscou e confirmou) + prefs do robô.
+    # Devolve {"NUMERO_PEDIDO": n}; pedido já gravado devolve o existente.
+    _status = integracaoFood99()
+
+    try:
+        numero = await _status.integrarPedido(dados.order, dados.pref)
+        return {"NUMERO_PEDIDO": numero}
+    except Exception as ex:
+        print(ex.args, traceback.format_exc())
+        raise ex
+    finally:
+        del _status
+
+@router.post('/cancelaPedido99Food')
+async def cancelaPedido99Food(dados: cancelamento99Food):
+    # Pedido cancelado na 99 depois de integrado (evento de cancelamento no
+    # polling). Cancela no Zion sem avisar a 99 de volta.
+    # Devolve {ENCONTRADO, NUMERO_PEDIDO, JA_CANCELADO}.
+    _status = integracaoFood99()
+
+    try:
+        return await _status.cancelaPedido(dados.ORDER_ID, dados.MOTIVO)
+    except Exception as ex:
+        print(ex.args, traceback.format_exc())
+        raise ex
+    finally:
+        del _status
 
 @router.post('/orderNew') # webhook 99 Foods
 async def receiveNewOrders99Foods(data: dict):

@@ -1,1 +1,1 @@
-pyinstaller appLite.py --noconfirm --onefile --icon=img/deliveryManager.ico
+pyinstaller appDelivery.spec --noconfirm

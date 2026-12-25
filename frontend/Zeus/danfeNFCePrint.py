@@ -122,6 +122,19 @@ class danfeNFCePrint:
                 f'A PAGAR: {utils.currencyFormat(somaTotal - desconto + taxaEntrega)}'
             )
 
+        # Valor aproximado de IBS/CBS (Reforma Tributária, LC 214/2025),
+        # mesmo cálculo que vira vTotTrib no XML (ver _getTotal em
+        # nfceZeus.py) -- só aparece quando tb_tributo.IBS/CBS estiver
+        # preenchido pra algum item (0 por padrão hoje, mesmo padrão do
+        # DESCONTO/TAXA DE ENTREGA acima).
+        valorCBS = round(sum(item.TOTAL * (item.CBS or 0.0) / 100 for item in self.dados), 2)
+        valorIBS = round(sum(item.TOTAL * (item.IBS or 0.0) / 100 for item in self.dados), 2)
+        if valorCBS > 0 or valorIBS > 0:
+            _content.append('VALOR APROX. TRIBUTOS')
+            _content.append(
+                f'CBS: {utils.currencyFormat(valorCBS)} - IBS: {utils.currencyFormat(valorIBS)}'
+            )
+
         for pagto in rec.FORMA_PAGTO:
             _content.append(f'{pagto.DESCRICAO}: {pagto.VALOR}')
 

@@ -51,6 +51,33 @@ class filaAtualizacaoNFCe:
         return sorted(glob.glob(os.path.join(PASTA, '*.json')))
 
     @staticmethod
+    def enviarAgora(nota: dict, caminho: str) -> bool:
+        """Tenta entregar já uma nota que acabou de passar por salvar(). Sem
+        um 200 o arquivo fica, e a thread de fundo reenvia (finalizaNFCe_V2
+        é idempotente, pode repetir)."""
+        try:
+            from api.caixa import zionAPI
+
+            api = zionAPI()
+            result = api.makeRequest('post', f'{api.url}finalizaNFCe_V2', nota)
+
+            if result is None or result.status_code != 200:
+                raise Exception(f"status {getattr(result, 'status_code', None)}")
+        except Exception as ex:
+            print(
+                f"[filaAtualizacaoNFCe] NFC-e {nota['NUMERO_NF']} (pedido {nota['NUMERO_PEDIDO']}) "
+                f"não confirmada pelo backend ({ex}) -- continua na fila."
+            )
+            return False
+
+        try:
+            os.remove(caminho)
+        except FileNotFoundError:
+            pass  # a thread de fundo já entregou e removeu
+
+        return True
+
+    @staticmethod
     def processar() -> None:
         from api.caixa import zionAPI
 

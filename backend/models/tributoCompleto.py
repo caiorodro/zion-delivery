@@ -13,3 +13,5 @@ class tributoCompleto:
     ALIQ_COFINS: float
     CEST: str
     NOME_OPERACAO: str
+    IBS: float = 0.0
+    CBS: float = 0.0

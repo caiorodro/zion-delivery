@@ -31,6 +31,9 @@ LARGURA_DIREITA = 540
 # Linha de inclusão de item: busca | Qtde | Preço (editável).
 LARGURA_QTDE = 70
 LARGURA_PRECO = 120
+
+# Linha de pagamento: forma | valor | botão Adicionar.
+LARGURA_BTN_PAGTO = 130
 LARGURA_JANELA = LARGURA_ESQUERDA + LARGURA_DIREITA + theme.SPACE_LG
 
 
@@ -68,7 +71,7 @@ def abre_novo_pedido(page: ft.Page, api: LiteAPI, get_id_caixa, ao_salvar=None):
 
     txt_info_adicional = text_field('Informações adicionais (opcional)', width=LARGURA_ESQUERDA)
 
-    txt_produto = text_field('Buscar produto', width=LARGURA_DIREITA - LARGURA_QTDE - LARGURA_PRECO - 2 * theme.SPACE_SM)
+    txt_produto = text_field('Buscar produto', width=LARGURA_DIREITA)
     combo_produto = dropdown('Produto', options=[], width=LARGURA_DIREITA)
     txt_qtde_item = text_field('Qtde', value='1', width=LARGURA_QTDE)
     # Preenchido com o preço do produto (buscaPrecoGrade) ao escolher o
@@ -77,7 +80,7 @@ def abre_novo_pedido(page: ft.Page, api: LiteAPI, get_id_caixa, ao_salvar=None):
 
     lista_itens = ft.Column(spacing=2)
 
-    combo_forma = dropdown('Forma de pagamento', options=[], width=LARGURA_DIREITA - 142 - theme.SPACE_SM)
+    combo_forma = dropdown('Forma de pagamento', options=[], width=LARGURA_DIREITA - 142 - LARGURA_BTN_PAGTO - 2 * theme.SPACE_SM)
     txt_valor_pagamento = text_field('Valor', width=142)
 
     lista_pagamentos = ft.Column(spacing=2)
@@ -273,7 +276,14 @@ def abre_novo_pedido(page: ft.Page, api: LiteAPI, get_id_caixa, ao_salvar=None):
             _sugere_preco()
 
     txt_produto.on_change = _filtra_produto
-    combo_produto.on_change = _sugere_preco
+    def _produto_escolhido(e=None):
+        # Escolheu o produto na combo -> preço sugerido e foco na Qtde
+        # (o filtro por digitação também troca o produto, mas sem evento
+        # on_change -- aí o foco continua na busca).
+        _sugere_preco()
+        txt_qtde_item.focus()
+
+    combo_produto.on_change = _produto_escolhido
     # Preço de grade pode depender da qtde -- atualiza ao sair do campo.
     txt_qtde_item.on_blur = _sugere_preco
 
@@ -538,18 +548,34 @@ def abre_novo_pedido(page: ft.Page, api: LiteAPI, get_id_caixa, ao_salvar=None):
     coluna_direita = ft.Column(
         controls=[
             theme.label('Produtos'),
-            grid_itens,
-            ft.Row(controls=[txt_produto, txt_qtde_item, txt_preco_item], spacing=theme.SPACE_SM),
+            # Ordem de lançamento: busca -> produto -> qtde/preço/adicionar
+            # -> itens já lançados.
+            txt_produto,
             combo_produto,
-            ghost_button('Adicionar item', on_click=_adicionar_item, icon=ft.icons.ADD),
+            ft.Row(
+                controls=[
+                    txt_qtde_item, txt_preco_item,
+                    ghost_button('Adicionar item', on_click=_adicionar_item, icon=ft.icons.ADD),
+                ],
+                spacing=theme.SPACE_SM,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            grid_itens,
             lbl_soma,
             ft.Divider(color=theme.BORDER, height=1),
             ft.Row(controls=[txt_taxa_entrega, txt_adicional, txt_desconto], spacing=theme.SPACE_SM),
             ft.Divider(color=theme.BORDER, height=1),
             theme.label('Pagamentos'),
+            # Ordem: forma/valor/adicionar -> pagamentos já lançados.
+            ft.Row(
+                controls=[
+                    combo_forma, txt_valor_pagamento,
+                    ghost_button('Adicionar', on_click=_adicionar_pagamento, icon=ft.icons.ADD),
+                ],
+                spacing=theme.SPACE_SM,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
             grid_pagamentos,
-            ft.Row(controls=[combo_forma, txt_valor_pagamento], spacing=theme.SPACE_SM),
-            ghost_button('Adicionar pagamento', on_click=_adicionar_pagamento, icon=ft.icons.ADD),
         ],
         spacing=theme.SPACE_SM,
         width=LARGURA_DIREITA,
@@ -619,3 +645,6 @@ def abre_novo_pedido(page: ft.Page, api: LiteAPI, get_id_caixa, ao_salvar=None):
     dlg.content = conteudo
     dlg.update()
     estado['montado'] = True
+
+    # Janela aberta: cursor já na busca de produto.
+    txt_produto.focus()

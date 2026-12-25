@@ -33,6 +33,9 @@ LARGURA_DIREITA = 540
 # Linha de inclusão de item: busca | Qtde | Preço (editável).
 LARGURA_QTDE = 70
 LARGURA_PRECO = 120
+
+# Linha de pagamento: forma | valor | botão Adicionar.
+LARGURA_BTN_PAGTO = 130
 LARGURA_JANELA = LARGURA_ESQUERDA + LARGURA_DIREITA + theme.SPACE_LG
 
 
@@ -85,10 +88,10 @@ def abre_historico(page: ft.Page, api: LiteAPI, item: listaDePedido, ao_concluir
     lbl_troco = theme.display('', size=16, color=theme.AGING_HOT, visible=False)
     btn_concluir = primary_button('Concluir pedido')
 
-    combo_forma = dropdown('Forma de pagamento', options=[], width=LARGURA_DIREITA - 142 - theme.SPACE_SM)
+    combo_forma = dropdown('Forma de pagamento', options=[], width=LARGURA_DIREITA - 142 - LARGURA_BTN_PAGTO - 2 * theme.SPACE_SM)
     txt_valor = text_field('Valor', width=142)
 
-    txt_produto = text_field('Buscar produto', width=LARGURA_DIREITA - LARGURA_QTDE - LARGURA_PRECO - 2 * theme.SPACE_SM)
+    txt_produto = text_field('Buscar produto', width=LARGURA_DIREITA)
     combo_produto = dropdown('Produto', options=[], width=LARGURA_DIREITA)
     txt_qtde_item = text_field('Qtde', width=LARGURA_QTDE)
     txt_qtde_item.value = '1'
@@ -285,7 +288,14 @@ def abre_historico(page: ft.Page, api: LiteAPI, item: listaDePedido, ao_concluir
         if combo_produto.value != anterior:
             _sugere_preco()
 
-    combo_produto.on_change = _sugere_preco
+    def _produto_escolhido(e=None):
+        # Escolheu o produto na combo -> preço sugerido e foco na Qtde
+        # (o filtro por digitação também troca o produto, mas sem evento
+        # on_change -- aí o foco continua na busca).
+        _sugere_preco()
+        txt_qtde_item.focus()
+
+    combo_produto.on_change = _produto_escolhido
     txt_qtde_item.on_blur = _sugere_preco
 
     def _adicionar_item(e):
@@ -516,10 +526,19 @@ def abre_historico(page: ft.Page, api: LiteAPI, item: listaDePedido, ao_concluir
     coluna_direita = ft.Column(
         controls=[
             theme.label('Itens'),
-            grid_itens,
-            ft.Row(controls=[txt_produto, txt_qtde_item, txt_preco_item], spacing=theme.SPACE_SM),
+            # Ordem de lançamento: busca -> produto -> qtde/preço/adicionar
+            # -> itens já lançados.
+            txt_produto,
             combo_produto,
-            ghost_button('Adicionar item', on_click=_adicionar_item, icon=ft.icons.ADD),
+            ft.Row(
+                controls=[
+                    txt_qtde_item, txt_preco_item,
+                    ghost_button('Adicionar item', on_click=_adicionar_item, icon=ft.icons.ADD),
+                ],
+                spacing=theme.SPACE_SM,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            grid_itens,
             ft.Row(
                 controls=[
                     txt_adicional, txt_desconto,
@@ -529,9 +548,16 @@ def abre_historico(page: ft.Page, api: LiteAPI, item: listaDePedido, ao_concluir
             ),
             ft.Divider(color=theme.BORDER, height=1),
             theme.label('Pagamentos'),
+            # Ordem: forma/valor/adicionar -> pagamentos já lançados.
+            ft.Row(
+                controls=[
+                    combo_forma, txt_valor,
+                    ghost_button('Adicionar', on_click=_adicionar_pagamento, icon=ft.icons.ADD),
+                ],
+                spacing=theme.SPACE_SM,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
             grid_pagamentos,
-            ft.Row(controls=[combo_forma, txt_valor], spacing=theme.SPACE_SM),
-            ghost_button('Adicionar pagamento', on_click=_adicionar_pagamento, icon=ft.icons.ADD),
         ],
         spacing=theme.SPACE_SM,
         width=LARGURA_DIREITA,
@@ -591,3 +617,6 @@ def abre_historico(page: ft.Page, api: LiteAPI, item: listaDePedido, ao_concluir
     dlg.update()
     _carrega_formas()
     _redesenha()
+
+    # Janela aberta: cursor já na busca de produto.
+    txt_produto.focus()

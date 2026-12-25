@@ -76,6 +76,19 @@ def _origem_texto(origem: str) -> str:
     return ORIGEM_TEXTO.get((origem or '').lower(), '#14161C')
 
 
+# reason_id aceitos pela 99Food no /v1/order/order/cancel.
+MOTIVOS_CANCELAMENTO_99 = [
+    (1010, 'Item esgotado'),
+    (1020, 'Loja fechada no momento'),
+    (1030, 'Loja com alto volume de pedidos'),
+    (1040, 'Acidente grave ou falta de energia/servico'),
+    (1050, 'Cancelado por problema com o cliente'),
+    (1070, 'Cardapio precisa ser atualizado'),
+    (1073, 'Suspeita de fraude ou trote'),
+    (1074, 'Duvidas sobre taxas ou promocoes'),
+]
+
+
 def _lane_de(status: str) -> str:
     if status == 'Em rota':
         return 'confirmado'
@@ -591,19 +604,35 @@ class PedidosScreen:
             snack(self.page, f'Não foi possível finalizar: {ex}', erro=True)
 
     def _cancelar(self, item: listaDePedido):
+        # Pedido 99Food: a 99 exige o motivo da lista dela no cancelamento
+        # (mesma lista do views/delivery.py).
+        eh99Food = (item.ORIGEM or '').strip().lower() in ('99food', '99 food')
+
+        cb_motivo = ft.Dropdown(
+            label='Motivo (99Food)',
+            value='1050',
+            width=380,
+            options=[ft.dropdown.Option(key=str(k), text=f'{k} - {t}') for k, t in MOTIVOS_CANCELAMENTO_99],
+        ) if eh99Food else None
+
         def confirmar(e):
             self.page.close(dlg)
             try:
-                self.api.cancelaPedido(item.NUMERO_PEDIDO, item.ORIGEM)
+                self.api.cancelaPedido(
+                    item.NUMERO_PEDIDO, item.ORIGEM,
+                    reason_id_99=int(cb_motivo.value) if cb_motivo is not None and cb_motivo.value else None
+                )
                 snack(self.page, f'Pedido #{item.NUMERO_PEDIDO} cancelado')
                 self.atualizar(mostraCarregando=False)
             except Exception as ex:
                 snack(self.page, f'Não foi possível cancelar: {ex}', erro=True)
 
+        aviso = theme.body('Essa ação não pode ser desfeita.', color=theme.INK_DIM)
+
         dlg = ft.AlertDialog(
             bgcolor=theme.SURFACE_RAISED,
             title=theme.body(f'Cancelar o pedido #{item.NUMERO_PEDIDO}?', size=15, weight=ft.FontWeight.BOLD),
-            content=theme.body('Essa ação não pode ser desfeita.', color=theme.INK_DIM),
+            content=ft.Column([aviso, cb_motivo], tight=True, spacing=12) if cb_motivo is not None else aviso,
             actions=[
                 ft.TextButton('Voltar', on_click=lambda e: self.page.close(dlg)),
                 ft.TextButton('Cancelar pedido', on_click=confirmar, style=ft.ButtonStyle(color=theme.STATUS_CANCELADO)),

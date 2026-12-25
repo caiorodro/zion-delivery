@@ -48,7 +48,7 @@ MARCA_CODIGO = '#IMPORTANDO'
 # cabeçalho/rodapé repetido nas páginas
 IGNORAR = [
     re.compile(r'P[áa]gina\s+\d+\s*$', re.IGNORECASE),
-    re.compile(r'^ESFIHA DE OURO$'),
+    re.compile(r'^NOME DA LOJA$'),
     re.compile(r'^CARD[ÁA]PIO COMPLETO', re.IGNORECASE),
     re.compile(r'^Rela[çc][ãa]o elaborada', re.IGNORECASE),
 ]

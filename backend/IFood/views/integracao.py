@@ -189,33 +189,25 @@ class integracao:
 
             raise Exception("As credenciais de loja do IFood não estão configuradas")
 
+        # O iFood passou a recusar parâmetros na query string (HTTP 400 "Query
+        # string parameters are not allowed; send every parameter in the
+        # request body", 12/2026): grantType/clientId/clientSecret vão no corpo
+        # form-urlencoded. Credencial não vai mais em header. O refreshToken
+        # legado (do DC_IFood.cs) não é usado no grant client_credentials.
+        url = "https://merchant-api.ifood.com.br/authentication/v1.0/oauth/token"
+
         headers = {
             "Accept": "application/json",
-            "grantType": self.empresaIFood.GRANT_TYPE_IFOOD,
-            "clientId": self.empresaIFood.CLIENT_ID_IFOOD,
-            "clientSecret": self.empresaIFood.CLIENT_SECRET_IFOOD,
-            "authorizationCode": "",
-            "authorizationCodeVerifier": "",
-            "refreshToken":  "",
             "Content-Type": "application/x-www-form-urlencoded"
         }
 
-        url = "https://merchant-api.ifood.com.br/authentication/v1.0/oauth/token"
+        postData = {
+            "grantType": (self.empresaIFood.GRANT_TYPE_IFOOD or '').strip(),
+            "clientId": (self.empresaIFood.CLIENT_ID_IFOOD or '').strip(),
+            "clientSecret": (self.empresaIFood.CLIENT_SECRET_IFOOD or '').strip(),
+        }
 
-        postData = ''.join((
-            f"grantType={self.empresaIFood.GRANT_TYPE_IFOOD}",
-            f"&clientId={self.empresaIFood.CLIENT_ID_IFOOD}",
-            f'&clientSecret={self.empresaIFood.CLIENT_SECRET_IFOOD}',
-            '&authorizationCode=&authorizationCodeVerifier=&refreshToken=',
-            ''
-            ))
-        
-        result = await self.doRequest(
-            f'{url}?{postData}',
-            'post',
-            headers,
-            None
-        )
+        result = await self.doRequest(url, 'post', headers, postData)
 
         if result.status_code in (200, 202):
             message = result.json()
@@ -627,12 +619,9 @@ class integracao:
             "Authorization": await self.GetAuthenticationHeader()
         }
 
-        result = await self.doRequest(
-            f'{url}?{postData}',
-            'post',
-            headers,
-            None
-        )
+        # Sem query string: o iFood recusa (12/2026) e a autenticação já é o
+        # Bearer do header -- clientId/clientSecret na URL só vazavam o segredo.
+        result = await self.doRequest(url, 'post', headers, None)
 
         return result.status_code in (200, 202)
 
@@ -651,12 +640,9 @@ class integracao:
             "Authorization": await self.GetAuthenticationHeader()
         }
 
-        result = await self.doRequest(
-            f'{url}?{postData}',
-            'post',
-            headers,
-            None
-        )
+        # Sem query string: o iFood recusa (12/2026) e a autenticação já é o
+        # Bearer do header -- clientId/clientSecret na URL só vazavam o segredo.
+        result = await self.doRequest(url, 'post', headers, None)
 
         return result.status_code in (200, 202)
 
@@ -1016,6 +1002,16 @@ class integracao:
         TROCO = 0.00
         TOTAL = 0.00
 
+        # Reforma Tributária: só item/carrinho (iFood + loja) é desconto do
+        # cupom; subsídio da entrega abate da taxa; indústria/rede vira
+        # pagamento de terceiro (ver _classificaBeneficios). Sem benefits[]
+        # detalhado, mantém o total.benefits de antes.
+        beneficios = self._classificaBeneficios(order)
+
+        if order.benefits:
+            DESCONTO = round(beneficios['IFOOD'] + beneficios['LOJA'] + beneficios['OUTROS'], 2)
+            TAXA_ENTREGA = max(round((TAXA_ENTREGA or 0) - beneficios['ENTREGA'], 2), 0.0)
+
         try:
             if self.prefsIFood.TAXA_ENTREGA_ISENTA:
                 TAXA_ENTREGA = 0.00
@@ -1054,6 +1050,17 @@ class integracao:
         except:
             pass
 
+        # Incentivo de indústria/rede: não é desconto do cupom -> entra como
+        # pagamento de terceiro, para o pedido fechar (o cliente pagou menos).
+        if beneficios['TERCEIROS'] > 0:
+            textPgto.append(formasDePagamento(
+                name='INCENTIVO INDUSTRIA/REDE',
+                provider='',
+                value=beneficios['TERCEIROS'],
+                flag=''
+            ))
+            TOTAL = round(TOTAL + beneficios['TERCEIROS'], 2)
+
         dHora =  await self.trataDataHoraIFood(order.createdAt)
         dEntrega = dHora
 
@@ -1074,14 +1081,19 @@ class integracao:
         if len(reference) > 0:
             comentarios.append(reference)
 
-        descontoPelaLoja = await self.calculaDescontos("MERCHANT", order)
-        descontoIFood = await self.calculaDescontos("IFOOD", order)
+        # calculaDescontos() sempre devolvia 0 (percorria lista de listas) --
+        # os valores agora vêm de _classificaBeneficios.
+        if beneficios['LOJA'] > 0.00:
+            comentarios.append(f"Desconto pela loja: {beneficios['LOJA']}")
 
-        if descontoPelaLoja > 0.00:
-            comentarios.append(f"Desconto pela loja: {descontoPelaLoja}")
-        
-        if descontoIFood > 0.00:
-            comentarios.append(f"Desconto IFood: {descontoIFood}")
+        if beneficios['IFOOD'] > 0.00:
+            comentarios.append(f"Desconto IFood: {beneficios['IFOOD']}")
+
+        if beneficios['ENTREGA'] > 0.00:
+            comentarios.append(f"Subsidio entrega: {beneficios['ENTREGA']}")
+
+        if beneficios['TERCEIROS'] > 0.00:
+            comentarios.append(f"Incentivo industria/rede: {beneficios['TERCEIROS']}")
 
         COMENTARIOS = '|'.join(comentarios)
 
@@ -1301,16 +1313,14 @@ class integracao:
 
         transporte = db.query_one('SELECT * FROM tb_transporte', map_cls=mapTransporte)
 
-        somaDescontos = 0.00
-
-        try:
-            for item in order.benefit.benefits:
-                somaDescontos += sum([item1.amount.value for item1 in item.sponsorships])
-        except:
-            pass
+        # Reforma Tributária: desconto do cupom = só item/carrinho pago pelo
+        # iFood (OWN) ou pela loja (PARTNER). Entrega fica fora (aqui a
+        # TAXA_ENTREGA já é 0) e indústria/rede vira pagamento de terceiro.
+        # Antes somava TODOS os sponsorships, inclusive entrega e indústria.
+        beneficios = self._classificaBeneficios_Grocery(order)
 
         PRODUTOS = order.bag.prices.grossValue.value
-        DESCONTO = somaDescontos
+        DESCONTO = round(beneficios['IFOOD'] + beneficios['LOJA'] + beneficios['OUTROS'], 2)
         TAXA_ENTREGA = 0.00
         CAIXINHA = 0.00
         TROCO = 0.00
@@ -1344,6 +1354,16 @@ class integracao:
         except:
             pass
 
+        # Incentivo de indústria/rede: pagamento de terceiro, não desconto.
+        if beneficios['TERCEIROS'] > 0:
+            textPgto.append(formasDePagamento(
+                name='INCENTIVO INDUSTRIA/REDE',
+                provider='',
+                value=beneficios['TERCEIROS'],
+                flag=''
+            ))
+            somaPagamentos = round(somaPagamentos + beneficios['TERCEIROS'], 2)
+
         dHora =  await self.trataDataHoraIFood(order.createdAt)
         dEntrega = dHora
 
@@ -1351,14 +1371,19 @@ class integracao:
 
         comentarios = []
 
-        descontoPelaLoja = await self.calculaDescontos_Grocery("OWN", order)
-        descontoIFood = await self.calculaDescontos_Grocery("EXTERNAL", order)
+        # Antes os rótulos estavam trocados (OWN como loja, EXTERNAL como
+        # iFood): na multicategoria OWN = iFood e PARTNER = loja.
+        if beneficios['LOJA'] > 0.00:
+            comentarios.append(f"Desconto pela loja: {beneficios['LOJA']}")
 
-        if descontoPelaLoja > 0.00:
-            comentarios.append(f"Desconto pela loja: {descontoPelaLoja}")
-        
-        if descontoIFood > 0.00:
-            comentarios.append(f"Desconto IFood: {descontoIFood}")
+        if beneficios['IFOOD'] > 0.00:
+            comentarios.append(f"Desconto IFood: {beneficios['IFOOD']}")
+
+        if beneficios['ENTREGA'] > 0.00:
+            comentarios.append(f"Subsidio entrega: {beneficios['ENTREGA']}")
+
+        if beneficios['TERCEIROS'] > 0.00:
+            comentarios.append(f"Incentivo industria/rede: {beneficios['TERCEIROS']}")
 
         COMENTARIOS = '|'.join(comentarios)
 
@@ -2641,6 +2666,77 @@ class integracao:
 
         return ID_ENDERECO
 
+    # -- Reforma Tributária (comunicado iFood, vigência 01/01/2027) ------
+    # Subsídio sobre itens/carrinho (CART, ITEM, PROGRESSIVE_DISCOUNT_ITEM)
+    # pago pelo iFood ou pela loja = DESCONTO, abatido no cupom fiscal (a
+    # NFC-e usa tb_pedido.DESCONTO como vDesc). Fica FORA do desconto:
+    #   - target DELIVERY_FEE (subsídio da entrega, de quem for): não entra
+    #     no cupom -> abate da TAXA_ENTREGA do pedido (o que o cliente pagou);
+    #   - indústria/rede (EXTERNAL, CHAIN): não é desconto do cupom ->
+    #     registrado como pagamento de terceiro (INCENTIVO INDUSTRIA/REDE).
+    # Patrocinador desconhecido continua como desconto (comportamento antigo).
+
+    def _classificaBeneficios(self, order: Order) -> dict:
+        """Benefícios do pedido de restaurante (benefits[].sponsorshipValues,
+        valores em reais) separados por tratamento fiscal."""
+        r = {'IFOOD': 0.0, 'LOJA': 0.0, 'OUTROS': 0.0, 'TERCEIROS': 0.0, 'ENTREGA': 0.0}
+
+        for b in (order.benefits or []):
+            if (b.target or '').upper() == 'DELIVERY_FEE':
+                r['ENTREGA'] += float(b.value or 0)
+                continue
+
+            for s in (b.sponsorshipValues or []):
+                nome = (s.name or '').upper()
+                valor = float(s.value or 0)
+
+                if nome == 'IFOOD':
+                    r['IFOOD'] += valor
+                elif nome == 'MERCHANT':
+                    r['LOJA'] += valor
+                elif nome in ('EXTERNAL', 'CHAIN'):
+                    r['TERCEIROS'] += valor
+                else:
+                    r['OUTROS'] += valor
+
+        return {k: round(v, 2) for k, v in r.items()}
+
+    def _classificaBeneficios_Grocery(self, order: Order_Grocery) -> dict:
+        """Benefícios do pedido multicategoria (benefit.benefits[].
+        sponsorships[].liability): OWN = iFood, PARTNER = loja, EXTERNAL/
+        CHAIN = indústria/rede. Mesma unidade que o resto do parse usa."""
+        r = {'IFOOD': 0.0, 'LOJA': 0.0, 'OUTROS': 0.0, 'TERCEIROS': 0.0, 'ENTREGA': 0.0}
+
+        try:
+            beneficios = order.benefit.benefits or []
+        except Exception:
+            beneficios = []
+
+        for b in beneficios:
+            soma = 0.0
+
+            for s in (b.sponsorships or []):
+                liab = (s.liability or '').upper()
+                valor = float(s.amount.value or 0)
+                soma += valor
+
+                if (b.target or '').upper() == 'DELIVERY_FEE':
+                    continue
+
+                if liab == 'OWN':
+                    r['IFOOD'] += valor
+                elif liab == 'PARTNER':
+                    r['LOJA'] += valor
+                elif liab in ('EXTERNAL', 'CHAIN'):
+                    r['TERCEIROS'] += valor
+                else:
+                    r['OUTROS'] += valor
+
+            if (b.target or '').upper() == 'DELIVERY_FEE':
+                r['ENTREGA'] += soma
+
+        return {k: round(v, 2) for k, v in r.items()}
+
     async def calculaDescontos(self, origem: str, order: Order) -> float:
         descontoOrigem = 0.00
 
@@ -2696,9 +2792,15 @@ class integracao:
 
         pos = max(s.rfind('.'), s.rfind(','))
 
-        if pos >= 0 and 1 <= len(s) - pos - 1 <= 2:
+        # Milhar sempre tem 3 dígitos; com 1-2 ou 4+ dígitos depois do último
+        # separador ele é o decimal. O robô às vezes manda float sem arredondar
+        # ("7.970000000000001" na CAIXINHA) e virava 7970000000000001,
+        # estourando o decimal(12,2) de tb_pedido.ADICIONAL.
+        casas = len(s) - pos - 1
+
+        if pos >= 0 and (1 <= casas <= 2 or casas >= 4):
             inteiro = s[:pos].replace('.', '').replace(',', '')
-            return float(f'{inteiro or 0}.{s[pos + 1:]}')
+            return round(float(f'{inteiro or 0}.{s[pos + 1:]}'), 2)
 
         return float(s.replace('.', '').replace(',', ''))
 

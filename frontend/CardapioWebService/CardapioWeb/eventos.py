@@ -41,6 +41,24 @@ class eventos:
 
         return [from_dict(credenciaisCardapioWeb, item) for item in result.json()]
 
+    def cancelar_pedido(self, order_id, motivo: str = '') -> Optional[dict]:
+        """Cancela no Zion um pedido já integrado que o Cardápio Web cancelou.
+        Devolve {ENCONTRADO, NUMERO_PEDIDO, JA_CANCELADO} ou None se o
+        backend não respondeu (o robô tenta de novo no próximo ciclo)."""
+        try:
+            result = self.api.makeRequest(
+                'post', f'{self.api.url}cancelaPedidoCardapioWeb',
+                {'ID_PEDIDO_CARDAPIOWEB': str(order_id), 'MOTIVO': motivo or ''}
+            )
+        except Exception as ex:
+            log.error(f'cancelaPedidoCardapioWeb: {ex}')
+            return None
+
+        if not self._resposta_ok(result, 'cancelaPedidoCardapioWeb'):
+            return None
+
+        return result.json()
+
     def integrar_pedido(self, order: dict, pref: prefs) -> Optional[int]:
         """NUMERO_PEDIDO gravado (ou o já existente), ou None se não gravou
         -- aí o pedido fica no outbox e tenta de novo no próximo ciclo."""

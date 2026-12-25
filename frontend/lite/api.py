@@ -172,9 +172,14 @@ class LiteAPI:
         if result is None or result.status_code != 200:
             raise Exception(result.text if result is not None else 'Sem resposta do servidor')
 
-    def cancelaPedido(self, numero_pedido: int, origem: str):
+    def cancelaPedido(self, numero_pedido: int, origem: str, reason_id_99: Optional[int] = None):
         payload = filtroPedido(FILTRO=str(numero_pedido), ORIGEM=origem, STATUS=[]).__dict__
-        payload.pop('REASON_ID_99', None)
+
+        # Motivo da lista da 99 (só pedido 99Food); sem ele o backend usa 1050.
+        if reason_id_99 is None:
+            payload.pop('REASON_ID_99', None)
+        else:
+            payload['REASON_ID_99'] = int(reason_id_99)
 
         result = self.api.makeRequest('post', f'{self.api.url}cancelaPedido', payload)
 

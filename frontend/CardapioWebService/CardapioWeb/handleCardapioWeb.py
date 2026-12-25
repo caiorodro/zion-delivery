@@ -21,6 +21,10 @@ INTERVALO_POLLING_SEG = 30
 # reimporta o dia inteiro. Depois, desde a última consulta bem-sucedida
 # menos uma margem (a doc pede "pequena margem de segurança").
 JANELA_INICIAL = timedelta(hours=2)
+
+# Cancelamento de pedido que não aparece no Zion: tenta por até 24h (o pedido
+# pode estar no outbox esperando o backend voltar) e depois desiste.
+VALIDADE_CANCELAMENTO_SEG = 24 * 3600
 MARGEM_SEGURANCA = timedelta(seconds=60)
 
 # Status de pedido que ainda não foi tratado pela loja = pedido novo para o
@@ -102,16 +106,23 @@ class handleCardapioWeb:
             and not self.outbox.is_known(p.get('id'))
         ]
 
+        # Cancelado no Cardápio Web depois de integrado (status `canceled`,
+        # final; `canceling` é transitório e é ignorado): enfileira o
+        # cancelamento em disco e replica no Zion em _drena_cancelamentos.
         cancelados = [
             p for p in pedidos
-            if p.get('status') == 'canceled' and self.outbox.is_known(p.get('id'))
+            if p.get('status') == 'canceled'
+            and self.outbox.is_known(p.get('id'))
+            and not self.outbox.cancel_known(p.get('id'))
         ]
 
         for p in cancelados:
-            # Cancelado no Cardápio Web depois de integrado: só avisa no log
-            # (o cancelamento no Zion continua manual).
-            log.warning(f'[{cred.NOME_FANTASIA}] pedido {p.get("id")} foi CANCELADO no Cardápio Web '
-                        f'-- cancele também no Zion')
+            detalhe = self.cw.get_order(cred.API_KEY_CARDAPIOWEB, p.get('id')) or {}
+            motivo = detalhe.get('cancellation_reason') or ''
+
+            if self.outbox.enqueue_cancel(p.get('id'), motivo):
+                log.warning(f'[{cred.NOME_FANTASIA}] pedido {p.get("id")} foi CANCELADO no Cardápio Web'
+                            + (f' ({motivo})' if motivo else '') + ' -- cancelando no Zion')
 
         if novos:
             self.message(f'[{cred.NOME_FANTASIA}] polling: {len(novos)} pedido(s) novo(s)')
@@ -140,6 +151,10 @@ class handleCardapioWeb:
 
         self._drena_outbox()
 
+        # Depois de gravar os pendentes: um pedido cancelado logo após chegar
+        # já existe no banco quando o cancelamento é enviado.
+        self._drena_cancelamentos()
+
     def _imprime_pedido(self, order: dict, loja: str):
         """Import tardio pra não exigir win32/impressora em quem só roda o
         robô sem imprimir; falha de impressão nunca derruba o pedido."""
@@ -163,3 +178,30 @@ class handleCardapioWeb:
                 self.message(f'pedido {orderId} gravado como NUMERO_PEDIDO {numero}')
                 self.outbox.mark_done(orderId)
             # None: backend fora do ar / erro -> fica no outbox
+
+    def _drena_cancelamentos(self):
+        for canc in self.outbox.pending_cancels():
+            orderId = canc.get('id')
+
+            resp = self.backend.cancelar_pedido(orderId, canc.get('motivo') or '')
+
+            if resp is None:
+                continue        # backend fora do ar -> tenta no próximo ciclo
+
+            if not resp.get('ENCONTRADO'):
+                # Ainda não gravado (está no outbox pendente) -> tenta de novo,
+                # até VALIDADE_CANCELAMENTO_SEG.
+                if time.time() - float(canc.get('criado_em') or time.time()) > VALIDADE_CANCELAMENTO_SEG:
+                    log.error(f'cancelamento do pedido {orderId}: pedido não encontrado no Zion após 24h, '
+                              f'cancelamento descartado')
+                    self.outbox.discard_cancel(orderId)
+                else:
+                    log.warning(f'cancelamento do pedido {orderId}: pedido ainda não está no Zion, tentando depois')
+                continue
+
+            if resp.get('JA_CANCELADO'):
+                self.message(f'pedido {orderId} (NUMERO_PEDIDO {resp.get("NUMERO_PEDIDO")}) já estava cancelado no Zion')
+            else:
+                self.message(f'pedido {orderId} cancelado no Zion (NUMERO_PEDIDO {resp.get("NUMERO_PEDIDO")})')
+
+            self.outbox.mark_cancel_done(orderId)
